@@ -32,7 +32,7 @@ IndependentCanonicalExtractor is a reusable GenLayer primitive that extracts a s
 - **Live write verification:** `extract()` call against the Wikipedia Gold article, instruction "the atomic number of gold", `expected_type="number"` — tx `0x5c1da48c2959bcbc5a8f9e40c349e1e172c742fc621600d3f164a0ab913fb777`, confirmed `FINALIZED`/`AGREE`/`FINISHED_WITH_RETURN`, 3 AGREE / 2 TIMEOUT (clean majority). Read back afterward: `list_extraction_ids()` → `["extraction-0"]`; `get_extraction("extraction-0")` → correct full record with canonical value `"79"`.
 
 **Superseded prior deployments (do not use):**
-- `0x22c29f2FBBA586a444DaA3Cf6Bc11E2903Aaf94b` (hardened, pre-`list_extraction_ids`), deploy tx `0x8d2194cbf14960b316a0c68040ea66f6a4b187b2ae338661198bb256637dbfbd` (ACCEPTED/AGREE). Live end-to-end write independently confirmed correct via trace (`result_code: 0`, canonical value `"79"`) even though consensus-status finalization was slow.
+- `0x22c29f2FBBA586a444DaA3Cf6Bc11E2903Aaf94b` (hardened, pre-`list_extraction_ids`), deploy tx `0x8d2194cbf14960b316a0c68040ea66f6a4b187b2ae338661198bb256637dbfbd` (FINALIZED/AGREE). Live end-to-end write (tx `0x7d50c25d0d4d77f8e5e6d426465cb925220224a8c1b3f86ea1728ce0588a845c`) also confirmed FINALIZED/AGREE, canonical value `"79"`.
 - `0xEfD0e49c37a3eC544E669869515197155c0bA1Bb` (pre-hardening), deploy tx `0x2581ee455799cd1c05041e91be8d7f3b818bc54694980e1cea1c8c1808572e41` (FINALIZED/AGREE). Its own live verification finalized with a 5 AGREE / 6 TIMEOUT deciding-round split across 11 validators — see `docs/DESIGN.md` §9 for the full, honest account.
 
 ## Repository
