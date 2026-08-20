@@ -26,10 +26,10 @@ IndependentCanonicalExtractor is a reusable GenLayer primitive that extracts a s
 
 - **Network:** GenLayer Testnet Bradbury
 - **Address (v1.1.0, final):** `0xa521FF6962c79c24e23003614C12b83652847350`
-- **Deploy transaction:** `0xe7dc15bade14d4482e368ba486ebba1e0e960e87b8cd17da54a3666e3a7a421f` (ACCEPTED / AGREE / FINISHED_WITH_RETURN)
+- **Deploy transaction:** `0xe7dc15bade14d4482e368ba486ebba1e0e960e87b8cd17da54a3666e3a7a421f` (`FINALIZED` / `AGREE` / `FINISHED_WITH_RETURN`)
 - **Explorer:** https://explorer-bradbury.genlayer.com/address/0xa521FF6962c79c24e23003614C12b83652847350
 - **Post-deploy read verified:** `get_extraction_count()` returned `0`, `list_extraction_ids()` returned `[]`, both immediately after deploy.
-- **Live write verification:** in progress — see `FINAL_CHECKLIST.md` for current status.
+- **Live write verification:** `extract()` call against the Wikipedia Gold article, instruction "the atomic number of gold", `expected_type="number"` — tx `0x5c1da48c2959bcbc5a8f9e40c349e1e172c742fc621600d3f164a0ab913fb777`, confirmed `FINALIZED`/`AGREE`/`FINISHED_WITH_RETURN`, 3 AGREE / 2 TIMEOUT (clean majority). Read back afterward: `list_extraction_ids()` → `["extraction-0"]`; `get_extraction("extraction-0")` → correct full record with canonical value `"79"`.
 
 **Superseded prior deployments (do not use):**
 - `0x22c29f2FBBA586a444DaA3Cf6Bc11E2903Aaf94b` (hardened, pre-`list_extraction_ids`), deploy tx `0x8d2194cbf14960b316a0c68040ea66f6a4b187b2ae338661198bb256637dbfbd` (ACCEPTED/AGREE). Live end-to-end write independently confirmed correct via trace (`result_code: 0`, canonical value `"79"`) even though consensus-status finalization was slow.
