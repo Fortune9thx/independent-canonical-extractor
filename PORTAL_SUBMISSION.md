@@ -26,9 +26,9 @@ IndependentCanonicalExtractor is a reusable GenLayer primitive that extracts a s
 
 - **Network:** GenLayer Testnet Bradbury
 - **Address:** `0xEfD0e49c37a3eC544E669869515197155c0bA1Bb`
-- **Deploy transaction:** `0x2581ee455799cd1c05041e91be8d7f3b818bc54694980e1cea1c8c1808572e41` (ACCEPTED / AGREE / FINISHED_WITH_RETURN)
+- **Deploy transaction:** `0x2581ee455799cd1c05041e91be8d7f3b818bc54694980e1cea1c8c1808572e41` (FINALIZED / AGREE / FINISHED_WITH_RETURN)
 - **Explorer:** https://explorer-bradbury.genlayer.com/address/0xEfD0e49c37a3eC544E669869515197155c0bA1Bb
-- **Live verification:** a real `extract()` call against the Wikipedia Gold article, instruction "the atomic number of gold", `expected_type="number"` — 5-validator consensus independently agreed on canonical value `"79"`. Transaction `0x25b20b0b2d2325ae9f231bff1bad635b9385a7eb4c3c65d8af3fb0c894ec8eb4`.
+- **Live verification:** a real `extract()` call against the Wikipedia Gold article, instruction "the atomic number of gold", `expected_type="number"` — correctly returned canonical value `"79"`. Transaction `0x25b20b0b2d2325ae9f231bff1bad635b9385a7eb4c3c65d8af3fb0c894ec8eb4` (FINALIZED / FINISHED_WITH_RETURN). The deciding round split 5 AGREE / 6 TIMEOUT across 11 validators — five nodes completed their independent fetch-and-extract and agreed byte-for-byte; the rest didn't finish within the round window (real web-fetch + LLM latency, not disagreement over the answer). See `docs/DESIGN.md` §9 for the full observation.
 
 ## Repository
 
