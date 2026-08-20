@@ -28,7 +28,7 @@ def _module():
 
 
 def test_extract_number_happy_path(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     url = "https://example.com/price"
     direct_vm.mock_web(url, {"status": 200, "body": "GLT closed at $42.50 today."})
     direct_vm.mock_llm(r".", '{"value": "$42.50"}')
@@ -52,7 +52,7 @@ def test_extract_number_happy_path(direct_deploy, direct_vm):
 
 
 def test_extract_date_happy_path(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     url = "https://example.com/launch"
     direct_vm.mock_web(url, {"status": 200, "body": "The launch happened on 2024-01-15."})
     direct_vm.mock_llm(r".", '{"value": "2024-01-15"}')
@@ -71,7 +71,7 @@ def test_extract_date_happy_path(direct_deploy, direct_vm):
 
 
 def test_extract_boolean_happy_path(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     url = "https://example.com/status"
     direct_vm.mock_web(url, {"status": 200, "body": "The mission was a success."})
     direct_vm.mock_llm(r".", '{"value": "yes"}')
@@ -90,7 +90,7 @@ def test_extract_boolean_happy_path(direct_deploy, direct_vm):
 
 
 def test_extract_short_string_happy_path(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     url = "https://example.com/city"
     direct_vm.mock_web(url, {"status": 200, "body": "The event was hosted in   Paris   ."})
     direct_vm.mock_llm(r".", '{"value": "  Paris  "}')
@@ -116,7 +116,7 @@ def test_extract_short_string_happy_path(direct_deploy, direct_vm):
 
 
 def test_number_normalization_strips_formatting(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     url = "https://example.com/pop"
     direct_vm.mock_web(url, {"status": 200, "body": "Population: 1,000,000"})
     direct_vm.mock_llm(r".", '{"value": "1,000,000.00"}')
@@ -131,7 +131,7 @@ def test_number_normalization_strips_formatting(direct_deploy, direct_vm):
 
 
 def test_number_normalization_negative_and_fraction(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     url = "https://example.com/temp"
     direct_vm.mock_web(url, {"status": 200, "body": "The temperature dropped to -3.250 degrees."})
     direct_vm.mock_llm(r".", '{"value": "-3.250"}')
@@ -146,7 +146,7 @@ def test_number_normalization_negative_and_fraction(direct_deploy, direct_vm):
 
 
 def test_boolean_normalization_variants_agree(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     url = "https://example.com/status"
     direct_vm.mock_web(url, {"status": 200, "body": "Confirmed: it shipped."})
 
@@ -169,7 +169,7 @@ def test_boolean_normalization_variants_agree(direct_deploy, direct_vm):
 
 
 def test_extraction_counter_and_id_sequence(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     url = "https://example.com/a"
     direct_vm.mock_web(url, {"status": 200, "body": "Answer is 1."})
     direct_vm.mock_llm(r".", '{"value": "1"}')
@@ -187,7 +187,7 @@ def test_extraction_counter_and_id_sequence(direct_deploy, direct_vm):
 
 
 def test_get_latest_for_instruction(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     url = "https://example.com/a"
     direct_vm.mock_web(url, {"status": 200, "body": "Answer is 1, then 2."})
 
@@ -209,7 +209,7 @@ def test_get_latest_for_instruction(direct_deploy, direct_vm):
 
 
 def test_multi_url_sources_used(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     urls = [
         "https://example.com/one",
         "https://example.com/two",
@@ -236,7 +236,7 @@ def test_submitted_by_tracks_sender(direct_deploy, direct_vm, direct_alice, dire
     assert submitted_by looks like a real checksummed address and that it
     genuinely tracks a sender change, which is what this field exists to
     record."""
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     url = "https://example.com/a"
 
     direct_vm.mock_web(url, {"status": 200, "body": "Value: 5"})
@@ -268,20 +268,20 @@ def test_submitted_by_tracks_sender(direct_deploy, direct_vm, direct_alice, dire
 
 
 def test_rejects_too_few_evidence_urls(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     with direct_vm.expect_revert("evidence_urls must contain"):
         contract.extract(evidence_urls=[], extraction_instruction="x", expected_type="number")
 
 
 def test_rejects_too_many_evidence_urls(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     urls = [f"https://example.com/{i}" for i in range(4)]
     with direct_vm.expect_revert("evidence_urls must contain"):
         contract.extract(evidence_urls=urls, extraction_instruction="x", expected_type="number")
 
 
 def test_rejects_malformed_url(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     with direct_vm.expect_revert("invalid evidence URL"):
         contract.extract(
             evidence_urls=["not-a-url"], extraction_instruction="x", expected_type="number"
@@ -289,7 +289,7 @@ def test_rejects_malformed_url(direct_deploy, direct_vm):
 
 
 def test_rejects_duplicate_url(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     url = "https://example.com/a"
     with direct_vm.expect_revert("duplicate evidence URL"):
         contract.extract(
@@ -298,7 +298,7 @@ def test_rejects_duplicate_url(direct_deploy, direct_vm):
 
 
 def test_rejects_empty_instruction(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     with direct_vm.expect_revert("extraction_instruction must not be empty"):
         contract.extract(
             evidence_urls=["https://example.com/a"],
@@ -308,7 +308,7 @@ def test_rejects_empty_instruction(direct_deploy, direct_vm):
 
 
 def test_rejects_unknown_expected_type(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     with direct_vm.expect_revert("expected_type must be one of"):
         contract.extract(
             evidence_urls=["https://example.com/a"],
@@ -318,13 +318,13 @@ def test_rejects_unknown_expected_type(direct_deploy, direct_vm):
 
 
 def test_get_extraction_unknown_id_raises(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     with direct_vm.expect_revert("no extraction found for id"):
         contract.get_extraction("extraction-999")
 
 
 def test_get_latest_for_instruction_unknown_raises(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     with direct_vm.expect_revert("no extraction found for instruction"):
         contract.get_latest_for_instruction("never asked")
 
@@ -337,7 +337,7 @@ def test_get_latest_for_instruction_unknown_raises(direct_deploy, direct_vm):
 def test_no_state_written_when_fetch_unmocked(direct_deploy, direct_vm):
     """No web mock registered at all -> the fetch itself fails inside
     leader_fn, which must raise before any self.* write happens."""
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     with direct_vm.expect_revert():
         contract.extract(
             evidence_urls=["https://example.com/unmocked"],
@@ -348,7 +348,7 @@ def test_no_state_written_when_fetch_unmocked(direct_deploy, direct_vm):
 
 
 def test_no_state_written_on_empty_fetch(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     url = "https://example.com/empty"
     direct_vm.mock_web(url, {"status": 200, "body": ""})
     with direct_vm.expect_revert("evidence_fetch_empty"):
@@ -359,7 +359,7 @@ def test_no_state_written_on_empty_fetch(direct_deploy, direct_vm):
 
 
 def test_no_state_written_on_unnormalizable_number(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     url = "https://example.com/a"
     direct_vm.mock_web(url, {"status": 200, "body": "No numeric answer here."})
     direct_vm.mock_llm(r".", '{"value": "not a number"}')
@@ -372,7 +372,7 @@ def test_no_state_written_on_unnormalizable_number(direct_deploy, direct_vm):
 
 
 def test_no_state_written_on_malformed_llm_json(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     url = "https://example.com/a"
     direct_vm.mock_web(url, {"status": 200, "body": "Some content."})
     direct_vm.mock_llm(r".", "this is not json at all")
@@ -385,7 +385,7 @@ def test_no_state_written_on_malformed_llm_json(direct_deploy, direct_vm):
 
 
 def test_no_state_written_on_missing_value_field(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     url = "https://example.com/a"
     direct_vm.mock_web(url, {"status": 200, "body": "Some content."})
     direct_vm.mock_llm(r".", '{"answer": "42"}')
@@ -398,7 +398,7 @@ def test_no_state_written_on_missing_value_field(direct_deploy, direct_vm):
 
 
 def test_invalid_date_rejected(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     url = "https://example.com/a"
     direct_vm.mock_web(url, {"status": 200, "body": "Sometime in spring."})
     direct_vm.mock_llm(r".", '{"value": "not-a-date"}')
@@ -411,7 +411,7 @@ def test_invalid_date_rejected(direct_deploy, direct_vm):
 
 
 def test_invalid_boolean_rejected(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     url = "https://example.com/a"
     direct_vm.mock_web(url, {"status": 200, "body": "Ambiguous outcome."})
     direct_vm.mock_llm(r".", '{"value": "maybe"}')
@@ -429,7 +429,7 @@ def test_invalid_boolean_rejected(direct_deploy, direct_vm):
 
 
 def test_normalize_number_unit(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)  # ensures the module is loaded
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")  # ensures the module is loaded
     mod = _module()
     assert mod._normalize_number("42") == "42"
     assert mod._normalize_number("42.50") == "42.5"
@@ -444,7 +444,7 @@ def test_normalize_number_unit(direct_deploy, direct_vm):
 
 
 def test_normalize_date_unit(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     mod = _module()
     assert mod._normalize_date("2024-01-15") == "2024-01-15"
     with pytest.raises(ValueError):
@@ -454,7 +454,7 @@ def test_normalize_date_unit(direct_deploy, direct_vm):
 
 
 def test_normalize_boolean_unit(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     mod = _module()
     assert mod._normalize_boolean("true") == "true"
     assert mod._normalize_boolean("Yes") == "true"
@@ -465,7 +465,7 @@ def test_normalize_boolean_unit(direct_deploy, direct_vm):
 
 
 def test_normalize_short_string_unit(direct_deploy, direct_vm):
-    contract = direct_deploy(CONTRACT_PATH)
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     mod = _module()
     assert mod._normalize_short_string("  Paris   France  ") == "Paris France"
     assert mod._normalize_short_string("x" * 500) == "x" * 200
