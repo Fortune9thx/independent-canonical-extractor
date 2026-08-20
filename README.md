@@ -1,0 +1,130 @@
+# IndependentCanonicalExtractor
+
+A reusable [GenLayer](https://genlayer.com) Intelligent Contract primitive that extracts a single, rigidly normalized canonical value from live web evidence, under full independent re-execution by every validator in consensus.
+
+**Deployed on Testnet Bradbury:** [`0xEfD0e49c37a3eC544E669869515197155c0bA1Bb`](https://explorer-bradbury.genlayer.com/address/0xEfD0e49c37a3eC544E669869515197155c0bA1Bb) — deploy tx [`0x2581ee45...572e41`](https://explorer-bradbury.genlayer.com/tx/0x2581ee455799cd1c05041e91be8d7f3b818bc54694980e1cea1c8c1808572e41), `ACCEPTED`/`AGREE`/`FINISHED_WITH_RETURN` (finalization pending Bradbury's standard appeal window at time of writing). Live-verified with a real `extract()` call (evidence: the Wikipedia Gold article, instruction: "the atomic number of gold", `expected_type="number"`) — 5-validator consensus independently agreed on canonical value `"79"`, tx [`0x25b20b0b...ec8eb4`](https://explorer-bradbury.genlayer.com/tx/0x25b20b0b2d2325ae9f231bff1bad635b9385a7eb4c3c65d8af3fb0c894ec8eb4).
+
+## The trust problem
+
+Any smart contract that wants to pull a fact from the outside world — a price, a date, a yes/no outcome, a short answer — into on-chain state faces the same problem: whoever reports that fact could lie, or a plain oracle could report something no one can independently check. GenLayer's Intelligent Contracts solve this differently from a traditional oracle: instead of one party reporting a value that the chain accepts on trust, **every validator in consensus independently re-derives the answer from scratch** and the network only finalizes a value that a supermajority genuinely, independently agreed on.
+
+That guarantee is easy to state and easy to build wrong. The two most common failure modes — both real reasons GenLayer Portal reviewers have rejected past submissions — are:
+
+1. A validator that only checks the *shape* of the leader's claimed answer (is it valid JSON? is it in range?) instead of re-deriving it from the evidence itself.
+2. A quantitative outcome (a score, a confidence percentage) that is not exactly what consensus agreed on, so two honest, independent extractions can differ slightly and either fail consensus constantly or force a "close enough" comparator that reopens the same trust gap.
+
+`IndependentCanonicalExtractor` is built specifically so neither failure mode is structurally possible. See [docs/WHY_THIS_PASSES_REVIEW.md](docs/WHY_THIS_PASSES_REVIEW.md) for the full mapping against known rejection patterns.
+
+## What it does
+
+A caller submits:
+
+- `evidence_urls` — 1 to 3 URLs the extraction must be grounded in
+- `extraction_instruction` — a plain-language description of the one fact to extract (e.g. *"the closing price of GLT on 2024-01-15"*)
+- `expected_type` — `"number"`, `"date"`, `"boolean"`, or `"short_string"`
+
+Every node in the validator set — leader and every validator, completely independently — fetches every evidence URL fresh and runs the same extraction from scratch. Each node's raw model answer is passed through a deterministic, type-specific normalization step (strip currency symbols and trailing zeros from numbers, force dates to strict `YYYY-MM-DD`, collapse boolean synonyms to `"true"`/`"false"`, trim and cap short strings) before being compared. Only when every independently-normalized answer is **byte-for-byte identical** does the round reach consensus and get written to storage.
+
+## How consensus actually works here
+
+```mermaid
+sequenceDiagram
+    participant Caller
+    participant Leader
+    participant Validators as Every Validator (independently)
+    participant Chain
+
+    Caller->>Leader: extract(evidence_urls, instruction, expected_type)
+    Leader->>Leader: fetch every evidence_url (gl.nondet.web.render)
+    Leader->>Leader: exec_prompt(instruction + evidence)
+    Leader->>Leader: normalize raw answer -> {value, type, sources_used}
+    Leader-->>Chain: propose canonical_json (sort_keys=True)
+
+    Chain->>Validators: re-run the SAME leader_fn, independently
+    Validators->>Validators: own fetch of every evidence_url
+    Validators->>Validators: own exec_prompt call
+    Validators->>Validators: own normalize step
+    Validators-->>Chain: AGREE only if own canonical_json == leader's, byte-for-byte
+
+    alt supermajority AGREE
+        Chain->>Chain: write extractions[id] + instruction_to_latest[instr]
+        Chain-->>Caller: extraction_id
+    else any required fetch failed, or no agreement
+        Chain-->>Caller: revert -- no state written
+    end
+```
+
+This is not a simplification for the diagram — it is exactly what `gl.eq_principle.strict_eq(leader_fn)` does. Reading the installed SDK's own `eq_principle.py` confirms `strict_eq`'s validator is `gl.vm.spawn_sandbox(leader_fn)` followed by an exact equality check against the leader's result. There is no custom, hand-written validator in this contract that could be built wrong — the re-execution guarantee comes from the SDK primitive itself.
+
+## Canonical output schema
+
+Every extraction agrees on, and stores, exactly this object (and nothing else):
+
+| Field | Type | Description |
+|---|---|---|
+| `value` | string | The extracted value, always carried as a normalized string regardless of `type` (keeps the payload calldata-safe and avoids any float-encoding issue) |
+| `type` | `"number"` \| `"date"` \| `"boolean"` \| `"short_string"` | Echoed from the caller's `expected_type` — never model-derived |
+| `sources_used` | integer | Always equal to `len(evidence_urls)`, since no state is written unless every URL was fetched successfully |
+
+Serialized with `json.dumps(..., sort_keys=True)` before it crosses the Equivalence Principle boundary or is written to storage. No confidence score, percentage, partial credit, or free-text reasoning field exists anywhere in this object, by design — see [docs/DESIGN.md](docs/DESIGN.md).
+
+## Contract interface
+
+| Method | Kind | Description |
+|---|---|---|
+| `extract(evidence_urls: list[str], extraction_instruction: str, expected_type: str = "number") -> str` | write | Fetches evidence, extracts and normalizes the canonical value under independent re-execution consensus, persists it, returns the new `extraction_id` |
+| `get_extraction(extraction_id: str) -> str` | view | Full JSON-encoded extraction record (instruction, evidence URLs, canonical `{value, type, sources_used}`, submitter, timestamp) |
+| `get_latest_for_instruction(instruction: str) -> str` | view | The `extraction_id` of the most recent extraction for an exact instruction string |
+| `get_extraction_count() -> u256` | view | Total number of extractions ever recorded |
+
+## Integration example
+
+```python
+# From another GenLayer Intelligent Contract, or any off-chain client via
+# genlayer-js, treat IndependentCanonicalExtractor as a shared oracle
+# primitive: submit an extraction, then read the agreed canonical value.
+
+extractor = gl.get_contract_at(Address("<deployed_address>"))
+
+extraction_id = extractor.view().extract(
+    evidence_urls=["https://example.com/market-report"],
+    extraction_instruction="the closing price of GLT on 2024-01-15",
+    expected_type="number",
+)
+
+record = json.loads(extractor.view().get_extraction(extraction_id))
+price = record["canonical"]["value"]  # e.g. "42.5" -- always a string
+```
+
+(Cross-contract *writes* have known limitations on the current Bradbury build; a downstream consumer contract should call `extract` directly as its own transaction and read the result via `.view()`, rather than relying on a cross-contract write side-effect.)
+
+## Why GenLayer is required
+
+A traditional oracle contract has no way to make "the model looked at real evidence and reasoned about it" a property the chain itself can verify — it can only check a signature. GenLayer's validator set running the exact same non-deterministic extraction independently, with consensus gated on exact agreement of a rigidly normalized output, is what turns "trust the reporter" into "trust that a supermajority of independent parties, using different underlying models, arrived at the identical answer." That is only possible on a chain with native, protocol-level support for non-deterministic execution and the Equivalence Principle — see [docs/DESIGN.md](docs/DESIGN.md) for the full architecture rationale.
+
+## Repository layout
+
+```
+contracts/IndependentCanonicalExtractor.py   the contract
+tests/direct/                                gltest direct-mode test suite (30 tests)
+docs/DESIGN.md                               deep design rationale, threat model, integration guide
+docs/WHY_THIS_PASSES_REVIEW.md               mapping against known Portal rejection patterns
+examples/consumer_example.py                 a mock consumer contract reading extractions
+PORTAL_SUBMISSION.md                         submission text for the GenLayer Portal
+FINAL_CHECKLIST.md                           pre-submission verification checklist
+.github/workflows/ci.yml                     genvm-lint + gltest run on every push
+```
+
+## Testing
+
+```bash
+pip install genlayer-test genvm-linter Pillow
+genvm-lint check contracts/IndependentCanonicalExtractor.py
+gltest tests/direct/test_independent_canonical_extractor.py -v
+```
+
+30 direct-mode tests covering every `expected_type` happy path, deterministic-normalization convergence (different raw model phrasing producing the identical canonical value), the full input-validation surface, and the "no state write unless every evidence URL was fetched and the answer normalized cleanly" invariant. `genvm-lint check` passes with zero warnings.
+
+## License
+
+[MIT](LICENSE)
