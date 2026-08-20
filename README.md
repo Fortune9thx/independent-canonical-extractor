@@ -6,7 +6,9 @@ A reusable [GenLayer](https://genlayer.com) Intelligent Contract primitive that 
 
 ## The trust problem
 
-Any smart contract that wants to pull a fact from the outside world — a price, a date, a yes/no outcome, a short answer — into on-chain state faces the same problem: whoever reports that fact could lie, or a plain oracle could report something no one can independently check. GenLayer's Intelligent Contracts solve this differently from a traditional oracle: instead of one party reporting a value that the chain accepts on trust, **every validator in consensus independently re-derives the answer from scratch** and the network only finalizes a value that a supermajority genuinely, independently agreed on.
+Any smart contract that wants to pull a fact from the outside world — a price, a date, a yes/no outcome, a short answer — into on-chain state faces the same problem: whoever reports that fact could lie, or a plain oracle could report something no one can independently check. GenLayer's Intelligent Contracts solve this differently from a traditional oracle: instead of one party reporting a value that the chain accepts on trust, **every validator that votes AGREE has independently re-derived the answer from scratch** — reading the installed SDK's own `eq_principle.py` confirms `strict_eq`'s validator literally re-executes the entire leader function, evidence fetch included, and only agrees on exact byte-for-byte equality with its own independently-produced result. No validator can free-ride on another's claim; that is the actual, structural guarantee this contract provides.
+
+What this does **not** guarantee is that a large share of the total validator set necessarily completes that re-derivation before a round finalizes — how many validators respond in time is governed by GenLayer's own consensus protocol (rotations and round timeouts), not by this contract, and is a liveness/timing property distinct from the integrity property above. The real, live transaction referenced below finalized with only 5 of 11 validators completing full independent verification in time; the other 6 timed out rather than disagreeing. That's reported honestly here and in [docs/DESIGN.md](docs/DESIGN.md#9-live-network-observation-round-timeout-vs-real-fetchllm-latency) rather than glossed over, because the distinction matters: every vote that *did* land was a genuine, independent re-derivation — nothing was ever accepted on trust.
 
 That guarantee is easy to state and easy to build wrong. The two most common failure modes — both real reasons GenLayer Portal reviewers have rejected past submissions — are:
 
@@ -23,7 +25,7 @@ A caller submits:
 - `extraction_instruction` — a plain-language description of the one fact to extract (e.g. *"the closing price of GLT on 2024-01-15"*)
 - `expected_type` — `"number"`, `"date"`, `"boolean"`, or `"short_string"`
 
-Every node in the validator set — leader and every validator, completely independently — fetches every evidence URL fresh and runs the same extraction from scratch. Each node's raw model answer is passed through a deterministic, type-specific normalization step (strip currency symbols and trailing zeros from numbers, force dates to strict `YYYY-MM-DD`, collapse boolean synonyms to `"true"`/`"false"`, trim and cap short strings) before being compared. Only when every independently-normalized answer is **byte-for-byte identical** does the round reach consensus and get written to storage.
+Every node in the validator set — leader and every validator, completely independently — fetches every evidence URL fresh and runs the same extraction from scratch. Each node's raw model answer is passed through a deterministic, type-specific normalization step (strip currency symbols and trailing zeros from numbers, force dates to strict `YYYY-MM-DD`, collapse boolean synonyms to `"true"`/`"false"`, trim whitespace from short strings) before being compared — any value that can't be normalized safely, or is out of a sane bound (see the DoS-hardening note in `docs/DESIGN.md`), is rejected outright rather than silently coerced. Only when every independently-normalized answer is **byte-for-byte identical** does the round reach consensus and get written to storage.
 
 ## How consensus actually works here
 
@@ -46,10 +48,10 @@ sequenceDiagram
     Validators->>Validators: own normalize step
     Validators-->>Chain: AGREE only if own canonical_json == leader's, byte-for-byte
 
-    alt supermajority AGREE
+    alt enough validators AGREE within the round window
         Chain->>Chain: write extractions[id] + instruction_to_latest[instr]
         Chain-->>Caller: extraction_id
-    else any required fetch failed, or no agreement
+    else any required fetch failed, or agreement wasn't reached
         Chain-->>Caller: revert -- no state written
     end
 ```
@@ -74,39 +76,45 @@ Serialized with `json.dumps(..., sort_keys=True)` before it crosses the Equivale
 |---|---|---|
 | `extract(evidence_urls: list[str], extraction_instruction: str, expected_type: str = "number") -> str` | write | Fetches evidence, extracts and normalizes the canonical value under independent re-execution consensus, persists it, returns the new `extraction_id` |
 | `get_extraction(extraction_id: str) -> str` | view | Full JSON-encoded extraction record (instruction, evidence URLs, canonical `{value, type, sources_used}`, submitter, timestamp) |
+| `get_canonical(extraction_id: str) -> str` | view | Just the bare `{value, type, sources_used}` object, `sort_keys=True`, byte-identical to what every validator actually compared under `strict_eq` — no wrapper |
 | `get_latest_for_instruction(instruction: str) -> str` | view | The `extraction_id` of the most recent extraction for an exact instruction string |
 | `get_extraction_count() -> u256` | view | Total number of extractions ever recorded |
 
 ## Integration example
 
+Integration is two separate steps, deliberately not one round-trip call — `extract` is a **write** method and must be submitted as its own top-level transaction (by whoever wants an extraction to exist), while reading a result back is a cheap **view** call any contract or client can make at any time afterward.
+
+**Step 1 — submit the extraction as your own transaction** (from an off-chain caller, e.g. the GenLayer CLI):
+
+```bash
+genlayer write <deployed_address> extract \
+  --args '["https://example.com/market-report"]' "the closing price of GLT on 2024-01-15" "number"
+```
+
+**Step 2 — any contract (or off-chain client) reads the agreed result via a view call**, once that transaction has finalized:
+
 ```python
-# From another GenLayer Intelligent Contract, or any off-chain client via
-# genlayer-js, treat IndependentCanonicalExtractor as a shared oracle
-# primitive: submit an extraction, then read the agreed canonical value.
-
+# Inside another Intelligent Contract, cross-contract reads use
+# gl.get_contract_at(...).view() -- view calls only, since a
+# cross-contract WRITE has known limitations on the current Bradbury
+# build (see examples/consumer_example.py for a full working contract
+# using exactly this pattern).
 extractor = gl.get_contract_at(Address("<deployed_address>"))
-
-extraction_id = extractor.view().extract(
-    evidence_urls=["https://example.com/market-report"],
-    extraction_instruction="the closing price of GLT on 2024-01-15",
-    expected_type="number",
-)
-
 record = json.loads(extractor.view().get_extraction(extraction_id))
 price = record["canonical"]["value"]  # e.g. "42.5" -- always a string
 ```
 
-(Cross-contract *writes* have known limitations on the current Bradbury build; a downstream consumer contract should call `extract` directly as its own transaction and read the result via `.view()`, rather than relying on a cross-contract write side-effect.)
+Never call `extract` itself through a cross-contract `.view()`/write proxy — it must be the caller's own direct transaction, exactly as shown in Step 1.
 
 ## Why GenLayer is required
 
-A traditional oracle contract has no way to make "the model looked at real evidence and reasoned about it" a property the chain itself can verify — it can only check a signature. GenLayer's validator set running the exact same non-deterministic extraction independently, with consensus gated on exact agreement of a rigidly normalized output, is what turns "trust the reporter" into "trust that a supermajority of independent parties, using different underlying models, arrived at the identical answer." That is only possible on a chain with native, protocol-level support for non-deterministic execution and the Equivalence Principle — see [docs/DESIGN.md](docs/DESIGN.md) for the full architecture rationale.
+A traditional oracle contract has no way to make "the model looked at real evidence and reasoned about it" a property the chain itself can verify — it can only check a signature. GenLayer's validator set running the exact same non-deterministic extraction independently, with consensus gated on exact agreement of a rigidly normalized output, is what turns "trust the reporter" into "trust that every party whose vote counted independently arrived at the identical answer, with no vote ever accepted on the strength of another's claim." That is only possible on a chain with native, protocol-level support for non-deterministic execution and the Equivalence Principle — see [docs/DESIGN.md](docs/DESIGN.md) for the full architecture rationale, including an honest account of what this guarantee does and doesn't cover.
 
 ## Repository layout
 
 ```
 contracts/IndependentCanonicalExtractor.py   the contract
-tests/direct/                                gltest direct-mode test suite (30 tests)
+tests/direct/                                gltest direct-mode test suite (43 tests)
 docs/DESIGN.md                               deep design rationale, threat model, integration guide
 docs/WHY_THIS_PASSES_REVIEW.md               mapping against known Portal rejection patterns
 examples/consumer_example.py                 a mock consumer contract reading extractions
@@ -123,7 +131,7 @@ genvm-lint check contracts/IndependentCanonicalExtractor.py
 gltest tests/direct/test_independent_canonical_extractor.py -v
 ```
 
-30 direct-mode tests covering every `expected_type` happy path, deterministic-normalization convergence (different raw model phrasing producing the identical canonical value), the full input-validation surface, and the "no state write unless every evidence URL was fetched and the answer normalized cleanly" invariant. `genvm-lint check` passes with zero warnings.
+43 direct-mode tests covering every `expected_type` happy path, deterministic-normalization convergence (different raw model phrasing producing the identical canonical value), the full input-validation surface, the "no state write unless every evidence URL was fetched and the answer normalized cleanly" invariant, and a dedicated hardening suite: the verified Decimal-exponent DoS attack rejected both as a unit test and end-to-end through `extract()`, the balanced-brace JSON scanner against adversarial model output, `get_canonical`'s literal-schema fidelity, and case-insensitive URL deduplication without conflating case-sensitive paths. `genvm-lint check` passes with zero warnings. See [docs/WHY_THIS_PASSES_REVIEW.md](docs/WHY_THIS_PASSES_REVIEW.md#self-audit-findings-fixed-before-submission) for what a hostile self-review found and how each finding was closed.
 
 ## License
 

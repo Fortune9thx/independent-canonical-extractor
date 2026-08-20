@@ -10,7 +10,7 @@ This contract was designed against the actual, calibrated bar GenLayer Portal re
 
 > "There is no unbound quantitative outcome — only a single canonical value exists."
 
-**Closed.** The only thing this contract ever stores or returns as the result of an extraction is the rigid `{"value", "type", "sources_used"}` object. There is no confidence score, percentage, partial-credit fraction, or free-text qualitative rating anywhere in the contract — not in the prompt sent to the model (the prompt asks for `{"value": "..."}` and nothing else), not in the compared payload, not in storage. See [docs/DESIGN.md](DESIGN.md#3-why-a-rigid-three-field-schema--and-why-normalization-is-what-makes-it-work-not-just-what-makes-it-correct).
+**Closed.** The only thing this contract ever stores or returns as the result of an extraction is the rigid `{"value", "type", "sources_used"}` object. There is no confidence score, percentage, partial-credit fraction, or free-text qualitative rating anywhere in the contract — not in the prompt sent to the model (the prompt asks for `{"value": "..."}` and nothing else), not in the compared payload, not in storage. `get_canonical(extraction_id)` returns exactly that bare object, `sort_keys=True`, with no wrapper — a reviewer checking literal schema fidelity doesn't have to unwrap `get_extraction`'s fuller record to see it. See [docs/DESIGN.md](DESIGN.md#3-why-a-rigid-three-field-schema--and-why-normalization-is-what-makes-it-work-not-just-what-makes-it-correct).
 
 > "State cannot change from caller-authored text alone."
 
@@ -30,6 +30,22 @@ This contract was designed against the actual, calibrated bar GenLayer Portal re
 6. **Claiming success before real finality.** N/A directly (no frontend UI making a success claim in this submission), but documented for integrators: `extract()`'s return value should be treated as provisional until the transaction reaches `FINALIZED`, exactly like any other GenLayer write whose output something downstream might act on.
 7. **Unsourced/unauthenticated evidence for state-changing decisions.** Closed — see the fourth rejection pattern above. Every fact this contract stores is bound to a live fetch performed in contract code and re-verified independently by every validator; nothing is asserted from the model's own training knowledge or the caller's own claims.
 
+## Self-audit findings, fixed before submission
+
+Before submitting, this contract was put through a hostile, no-holds-barred self-review — the kind a strict reviewer runs, not a confirmation pass over its own documentation. Six real findings came out of it; all six are fixed and covered by regression tests, not just described here:
+
+1. **[Was CRITICAL] Unbounded-output DoS in `_normalize_number`.** `decimal.Decimal("1e999999")` (8 characters) parsed instantly into a value that demanded a 1,000,000-character formatted output — verified empirically, not assumed — and since this ran inside `leader_fn`, it would have executed on the leader and every validator independently via `strict_eq`. **Fixed:** a raw-length cap and a magnitude cap on the parsed value's `.adjusted()` exponent, checked before the expensive format call. Covered by `test_normalize_number_rejects_huge_exponent_dos` and `test_extract_number_dos_attack_rejected_end_to_end` (the attack run through the real `extract()` write path, asserting `get_extraction_count() == 0` afterward).
+2. **[Was HIGH] Fragile first-brace-to-last-brace JSON extraction.** Corruptible by a stray brace in model prose or echoed evidence text. **Fixed:** replaced with `_iter_balanced_json_objects`, a proper depth-tracking scanner. Covered by three tests exercising a stray leading brace, a brace nested inside the answer's own string value, and an unrelated valid-JSON object preceding the real one.
+3. **[Was MEDIUM] The literal `{value,type,sources_used}` schema wasn't directly retrievable** — only nested inside `get_extraction`'s larger bookkeeping record. **Fixed:** added `get_canonical(extraction_id)`, returning the bare object alone, byte-identical to what `strict_eq` compared. Covered by `test_get_canonical_matches_literal_schema`.
+4. **[Was MEDIUM] `_normalize_short_string` silently truncated overlong answers** rather than rejecting them, an inconsistency with every other `_normalize_*` function's fail-closed posture. **Fixed:** now raises on overlong input. Covered by the updated `test_normalize_short_string_unit`.
+5. **[Was LOW-MEDIUM] URL deduplication was fully case-sensitive**, so `"https://EXAMPLE.com/a"` and `"https://example.com/a"` weren't caught as duplicates despite almost certainly being the same resource. **Fixed:** `_url_dedup_key` normalizes only the case-insensitive scheme+host portion (per RFC 3986), leaving the case-sensitive path untouched. Covered by `test_rejects_case_variant_duplicate_url` and `test_allows_same_host_different_case_sensitive_path` (confirming genuinely distinct paths are still NOT conflated).
+6. **[Documentation bug, not a contract bug] The original integration example called the `extract` write method through a `.view()` cross-contract proxy**, directly contradicting the very next sentence's own warning against exactly that. Fixed in README.md — Step 1 (submit `extract` as your own transaction) is now shown separately from Step 2 (read the result via a genuine cross-contract `.view()` call), matching `examples/consumer_example.py`.
+
+Two additional findings were **not** code bugs and could not be fixed in the contract — they're protocol-level or domain limitations, documented rather than glossed over:
+
+- The contract's own live-verification transaction settled with only 5 of 11 validators completing independent re-verification in time (the rest timed out) — see [docs/DESIGN.md §9](DESIGN.md#9-live-network-observation-round-timeout-vs-real-fetchllm-latency). README/DESIGN language claiming a "supermajority" agreed was corrected to describe what `strict_eq` actually guarantees (every AGREE vote is a genuine independent re-derivation) versus what it doesn't control (round participation, a protocol-level liveness matter).
+- Independent re-execution assumes the evidence itself doesn't change between validators' fetches. For time-varying sources (a live price, a live score) that assumption doesn't hold, and no normalization step can fix it — see [docs/DESIGN.md §7](DESIGN.md#7-known-honestly-documented-limitations).
+
 ## Generic senior-reviewer checklist
 
 - **Frontend faking Intelligent Contract behavior:** N/A — no frontend in this submission; every consensus-relevant computation happens in `gl.nondet.web.render`/`gl.nondet.exec_prompt` calls inside `leader_fn`, verifiable by reading the contract directly.
@@ -47,8 +63,8 @@ $ genvm-lint check contracts/IndependentCanonicalExtractor.py
 ✓ Lint passed (3 checks)
 ✓ Validation passed
   Contract: IndependentCanonicalExtractor
-  Methods: 4 (3 view, 1 write)
+  Methods: 5 (4 view, 1 write)
 
 $ gltest tests/direct/test_independent_canonical_extractor.py -v
-============================= 30 passed in 2.56s ==============================
+============================= 43 passed in 5.49s ==============================
 ```

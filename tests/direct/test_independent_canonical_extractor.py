@@ -468,6 +468,173 @@ def test_normalize_short_string_unit(direct_deploy, direct_vm):
     contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     mod = _module()
     assert mod._normalize_short_string("  Paris   France  ") == "Paris France"
-    assert mod._normalize_short_string("x" * 500) == "x" * 200
+    assert mod._normalize_short_string("x" * 200) == "x" * 200
     with pytest.raises(ValueError):
         mod._normalize_short_string("   ")
+    # Overlong input is REJECTED, never silently truncated -- two answers
+    # differing only past the cap must not collide into the same stored
+    # value with no signal that truncation happened.
+    with pytest.raises(ValueError):
+        mod._normalize_short_string("x" * 500)
+
+
+# ---------------------------------------------------------------------------
+# Hardening: the verified Decimal-exponent DoS fix in _normalize_number
+# ---------------------------------------------------------------------------
+
+
+def test_normalize_number_rejects_huge_exponent_dos(direct_deploy, direct_vm):
+    """A tiny attacker/model-supplied string like "1e999999" must not be
+    allowed to force materializing a million-character output -- verified
+    empirically (outside the contract) to do exactly that before this fix.
+    This must be rejected, not merely slow."""
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
+    mod = _module()
+    for attack in ("1e999999", "1e999999999", "1e-999999999", "1" + "0" * 80):
+        with pytest.raises(ValueError):
+            mod._normalize_number(attack)
+    # Legitimate large/small values well within the bound still work.
+    assert mod._normalize_number("1e6") == "1000000"
+    assert mod._normalize_number("0.000001") == "0.000001"
+    assert (
+        mod._normalize_number("9999999999999999999999999999999999999999")
+        == "10000000000000000000000000000000000000000"
+    )
+
+
+def test_normalize_number_rejects_overlong_raw_text(direct_deploy, direct_vm):
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
+    mod = _module()
+    with pytest.raises(ValueError):
+        mod._normalize_number("1" * 100)
+
+
+def test_normalize_boolean_rejects_huge_int_and_overlong_string(direct_deploy, direct_vm):
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
+    mod = _module()
+    with pytest.raises(ValueError):
+        mod._normalize_boolean(2**100)
+    with pytest.raises(ValueError):
+        mod._normalize_boolean("true" * 100)
+
+
+def test_normalize_date_rejects_overlong_raw_text(direct_deploy, direct_vm):
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
+    mod = _module()
+    with pytest.raises(ValueError):
+        mod._normalize_date("2024-01-15" + "x" * 50)
+
+
+def test_extract_number_dos_attack_rejected_end_to_end(direct_deploy, direct_vm):
+    """The same attack, exercised through the real extract() write path
+    (mocked LLM returning the malicious value), must revert cleanly with
+    no state written -- not hang, not crash, not store a huge value."""
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
+    url = "https://example.com/a"
+    direct_vm.mock_web(url, {"status": 200, "body": "Some content."})
+    direct_vm.mock_llm(r".", '{"value": "1e999999999"}')
+
+    with direct_vm.expect_revert("extraction_normalization_failed"):
+        contract.extract(
+            evidence_urls=[url], extraction_instruction="x", expected_type="number"
+        )
+    assert contract.get_extraction_count() == 0
+
+
+# ---------------------------------------------------------------------------
+# Hardening: balanced-brace JSON extraction robustness
+# ---------------------------------------------------------------------------
+
+
+def test_extract_raw_value_skips_unrelated_leading_brace(direct_deploy, direct_vm):
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
+    mod = _module()
+    text = 'The article mentions {some other thing} but the answer is {"value": "79"}'
+    assert mod._extract_raw_value(text) == "79"
+
+
+def test_extract_raw_value_handles_brace_inside_string_value(direct_deploy, direct_vm):
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
+    mod = _module()
+    text = '{"value": "the {bracketed} answer"}'
+    assert mod._extract_raw_value(text) == "the {bracketed} answer"
+
+
+def test_extract_raw_value_skips_object_without_value_key(direct_deploy, direct_vm):
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
+    mod = _module()
+    text = 'I found this: {"note": "irrelevant"} and then {"value": "100"}'
+    assert mod._extract_raw_value(text) == "100"
+
+
+def test_extract_raw_value_rejects_no_json(direct_deploy, direct_vm):
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
+    mod = _module()
+    with pytest.raises(ValueError):
+        mod._extract_raw_value("no json here at all")
+
+
+# ---------------------------------------------------------------------------
+# Hardening: get_canonical returns the literal, unwrapped 3-field schema
+# ---------------------------------------------------------------------------
+
+
+def test_get_canonical_matches_literal_schema(direct_deploy, direct_vm):
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
+    url = "https://example.com/a"
+    direct_vm.mock_web(url, {"status": 200, "body": "Value: 5"})
+    direct_vm.mock_llm(r".", '{"value": "5"}')
+
+    extraction_id = contract.extract(
+        evidence_urls=[url], extraction_instruction="the value", expected_type="number"
+    )
+    canonical_raw = contract.get_canonical(extraction_id)
+    canonical = json.loads(canonical_raw)
+    assert canonical == {"value": "5", "type": "number", "sources_used": 1}
+    assert set(canonical.keys()) == {"value", "type", "sources_used"}
+
+    full_record = json.loads(contract.get_extraction(extraction_id))
+    assert full_record["canonical"] == canonical
+    # get_canonical's own serialization is sort_keys=True, byte-identical
+    # in content to what strict_eq actually compared.
+    assert json.dumps(canonical, sort_keys=True) == canonical_raw
+
+
+def test_get_canonical_unknown_id_raises(direct_deploy, direct_vm):
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
+    with direct_vm.expect_revert("no extraction found for id"):
+        contract.get_canonical("extraction-999")
+
+
+# ---------------------------------------------------------------------------
+# Hardening: case-insensitive scheme+host URL deduplication
+# ---------------------------------------------------------------------------
+
+
+def test_rejects_case_variant_duplicate_url(direct_deploy, direct_vm):
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
+    with direct_vm.expect_revert("duplicate evidence URL"):
+        contract.extract(
+            evidence_urls=["https://EXAMPLE.com/a", "https://example.com/a"],
+            extraction_instruction="x",
+            expected_type="number",
+        )
+
+
+def test_allows_same_host_different_case_sensitive_path(direct_deploy, direct_vm):
+    """Path case IS significant per RFC 3986 -- these must NOT be treated
+    as duplicates, only scheme+host is case-normalized."""
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
+    url_a = "https://EXAMPLE.com/A"
+    url_b = "https://example.com/a"
+    direct_vm.mock_web(url_a, {"status": 200, "body": "Content A"})
+    direct_vm.mock_web(url_b, {"status": 200, "body": "Content B"})
+    direct_vm.mock_llm(r".", '{"value": "5"}')
+
+    extraction_id = contract.extract(
+        evidence_urls=[url_a, url_b],
+        extraction_instruction="x",
+        expected_type="number",
+    )
+    record = json.loads(contract.get_extraction(extraction_id))
+    assert record["canonical"]["sources_used"] == 2

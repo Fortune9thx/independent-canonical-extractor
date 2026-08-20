@@ -191,6 +191,76 @@ formatting (the extracted "number"-type `value` itself) is always carried
 as a normalized decimal *string*, both across the `strict_eq` boundary and
 in permanent storage.
 
+## Security hardening (post-audit)
+
+A hostile-reviewer self-audit of this contract found and fixed four real
+issues, each verified rather than assumed:
+
+1. **Unbounded-output amplification in `_normalize_number` (the most
+   serious finding).** `decimal.Decimal(text)` applies no exponent limit
+   at parse time -- confirmed by direct testing that an 8-character string
+   like `"1e999999"` parses instantly and then demands a 1,000,000-character
+   result the moment `format(parsed, "f")` is called. Since this function
+   runs inside `leader_fn`, a single transaction could have stalled or
+   exhausted memory on the leader AND every validator simultaneously (each
+   independently re-executes it via `strict_eq`). Fixed with a raw-length
+   cap (`MAX_NUMBER_RAW_CHARS`) and a magnitude cap on the parsed value's
+   `.adjusted()` exponent (`MAX_NUMBER_ADJUSTED_EXPONENT`), checked BEFORE
+   the expensive `format(..., "f")` call -- `.adjusted()` is O(1) on the
+   already-parsed coefficient/exponent pair, so the cheap check always runs
+   first. `_normalize_boolean` and `_normalize_date` received the same
+   defensive-length-cap treatment (their amplification risk is much
+   smaller -- `str()`/`.lower()`/`fromisoformat` are linear, not
+   exponential -- but capping raw input length before processing it is
+   correct practice regardless of severity).
+2. **Fragile JSON extraction.** The original `_extract_raw_value` took the
+   substring from the model response's first `"{"` to its last `"}"` --
+   corruptible by any stray brace in explanatory prose the model adds
+   despite instructions, or in evidence text it echoes back (evidence is
+   attacker-influenceable by construction). Replaced with
+   `_iter_balanced_json_objects`, a proper depth-tracking scanner (aware of
+   JSON string-literal escaping, so a brace inside a quoted value is never
+   mistaken for a nesting boundary) that tries every syntactically-balanced
+   top-level object in the response and uses the first one containing a
+   `"value"` key -- verified against adversarial inputs including a stray
+   leading brace pair, a brace nested inside the answer's own string value,
+   and an unrelated valid-JSON object appearing before the real one.
+3. **Literal schema-fidelity gap.** The rigid `{"value", "type",
+   "sources_used"}` object is what crosses `strict_eq` and what every
+   validator compares, but the STORED record wraps it in additional
+   deterministic bookkeeping (instruction, evidence_urls, submitted_by,
+   submitted_at) for usability. `get_canonical()` was added so the literal,
+   unwrapped three-field schema -- byte-identical to what consensus
+   actually compared -- is directly retrievable on its own, without forcing
+   every caller through the larger envelope.
+4. **URL dedup was case-sensitive across the whole string.** Per RFC 3986,
+   scheme and host are case-insensitive but path/query are not --
+   `"https://EXAMPLE.com/a"` and `"https://example.com/a"` are the same
+   resource and should be rejected as a duplicate; `"...com/A"` vs
+   `"...com/a"` may not be, and must NOT be conflated. `_url_dedup_key`
+   normalizes only the scheme+authority portion before the duplicate check,
+   never the path -- so `sources_used` can no longer be inflated by
+   supplying the same host in two different cases without also silently
+   breaking genuinely-distinct same-host different-path evidence.
+
+## A limitation this contract does NOT solve, and says so plainly
+
+Independent re-execution requires every validator's own fetch of the same
+`evidence_urls` to observe the same real-world content for normalization-
+based convergence to work. For a genuinely time-varying source (a live
+price, a live score, "the current X") that is not the case by
+construction: validators fetching minutes apart during a multi-round
+consensus process can observe *genuinely different real data*, not just
+formatting differences, and no normalization step can reconcile that,
+because the underlying ground truth itself changed. This is not a bug to
+patch -- it is an inherent property of independently re-fetching evidence
+over time -- but it is a real constraint on what this primitive is
+appropriate for. It is best suited to facts that are stable or slowly-
+changing at the timescale of on-chain consensus (a past event, a published
+figure, a calendar fact), not as a live price/score oracle. See
+docs/DESIGN.md for the live, real-transaction evidence this was observed
+against, not just a theoretical caveat.
+
 Full design rationale, threat model, and integration guide:
 see docs/DESIGN.md in this repository.
 """
@@ -221,8 +291,39 @@ MAX_FETCHED_EXCERPT_CHARS = 3000
 
 # Canonical "short_string" values are capped and whitespace-collapsed so
 # that two independent extractions of the same short fact are as likely as
-# possible to normalize identically -- see _normalize_short_string.
+# possible to normalize identically -- see _normalize_short_string. Overlong
+# input is rejected (UserError), never silently truncated -- see the
+# module docstring's note on why truncation was deliberately removed.
 MAX_SHORT_STRING_CHARS = 200
+
+# Raw-value length caps applied BEFORE any type-specific parsing, for every
+# type. These exist for a reason distinct from prompt-size hygiene: they are
+# a hard defense against a real, verified amplification attack in
+# _normalize_number (see its docstring) where a tiny attacker/model-supplied
+# string can otherwise force an expensive-to-materialize output on every
+# single validator independently. Every _normalize_* function enforces its
+# own cap for the same reason, even where the amplification risk is smaller.
+MAX_NUMBER_RAW_CHARS = 64
+MAX_DATE_RAW_CHARS = 32
+MAX_BOOLEAN_RAW_CHARS = 16
+
+# decimal.Decimal's adjusted-exponent bound this contract accepts, i.e. the
+# base-10 order of magnitude of the parsed number (0 for "1"-"9.99", 6 for
+# "1000000", -6 for "0.000001", etc). decimal.Decimal(text) construction
+# applies NO precision/exponent limit of its own -- Python's decimal module
+# only enforces context limits (Emax=999999 by default) during arithmetic,
+# never at parse time -- so a string as short as "1e999999" parses
+# instantly into a value that would require materializing a 1,000,000-digit
+# string the moment format(..., "f") is called. Verified empirically: an
+# 8-character input ("1e999999") produced a 1,000,000-character output in
+# under 2ms locally; since _normalize_number runs inside leader_fn, this
+# would execute independently on the leader AND every validator via
+# strict_eq's spawn_sandbox re-execution -- a single transaction could stall
+# or exhaust memory across the entire validator set simultaneously. +-40
+# comfortably covers every realistic real-world quantity (national debts,
+# Avogadro's number, subatomic masses) while keeping the worst-case
+# formatted output bounded to a few dozen characters.
+MAX_NUMBER_ADJUSTED_EXPONENT = 40
 
 ALLOWED_TYPES = ("number", "date", "boolean", "short_string")
 
@@ -427,11 +528,33 @@ class IndependentCanonicalExtractor(gl.Contract):
     def get_extraction(self, extraction_id: str) -> str:
         """Returns the full extraction record (instruction, evidence URLs,
         and the agreed canonical {"value", "type", "sources_used"} object)
-        as a JSON-encoded string."""
+        as a JSON-encoded string. See get_canonical() for the bare
+        three-field schema alone, with no wrapper."""
         raw = self.extractions.get(extraction_id)
         if raw is None:
             raise gl.vm.UserError(f"no extraction found for id: {extraction_id}")
         return raw
+
+    @gl.public.view
+    def get_canonical(self, extraction_id: str) -> str:
+        """Returns ONLY the rigid canonical object -- exactly
+        {"value": ..., "type": ..., "sources_used": ...}, json.dumps'd with
+        sort_keys=True and nothing else -- byte-identical to the string
+        every validator independently reproduced and compared under
+        `gl.eq_principle.strict_eq` for this extraction_id.
+
+        get_extraction() returns this same object nested inside additional
+        deterministic bookkeeping (instruction, evidence_urls, submitted_by,
+        submitted_at) that is never LLM-derived and therefore never part of
+        what consensus had to agree on. This method exists so the literal,
+        rigid three-field schema is directly retrievable on its own, for
+        any caller or reviewer that wants exactly what was compared and
+        nothing more."""
+        raw = self.extractions.get(extraction_id)
+        if raw is None:
+            raise gl.vm.UserError(f"no extraction found for id: {extraction_id}")
+        record = json.loads(raw)
+        return json.dumps(record["canonical"], sort_keys=True)
 
     @gl.public.view
     def get_latest_for_instruction(self, instruction: str) -> str:
@@ -473,17 +596,44 @@ class IndependentCanonicalExtractor(gl.Contract):
                 )
             if not _URL_RE.match(url):
                 raise gl.vm.UserError(f"invalid evidence URL: {url!r}")
-            if url in seen:
+            dedup_key = _url_dedup_key(url)
+            if dedup_key in seen:
                 raise gl.vm.UserError(f"duplicate evidence URL: {url!r}")
-            seen.add(url)
+            seen.add(dedup_key)
             normalized.append(url)
         return normalized
 
 
 # ---------------------------------------------------------------------------
-# Module-level helpers used inside leader_fn (no `self`, so the closure
-# above stays free of any contract-instance reference)
+# Module-level helpers. Most are used inside leader_fn (no `self`, so the
+# closure above stays free of any contract-instance reference); a couple
+# (_url_dedup_key) are used in the deterministic, pre-nondet validation path
+# instead but live here alongside the other pure helpers for locality.
 # ---------------------------------------------------------------------------
+
+
+def _url_dedup_key(url: str) -> str:
+    """Returns a case-normalized form of `url` used ONLY for duplicate
+    detection -- the original, unmodified `url` is still what gets fetched
+    and stored. Per RFC 3986 scheme and host are case-insensitive but
+    path/query/fragment are not, so lowercasing the whole URL would risk
+    treating two genuinely distinct resources (many servers do treat paths
+    case-sensitively) as duplicates. Only the scheme+authority portion is
+    normalized: "https://EXAMPLE.com/a" and "https://example.com/a" are
+    correctly recognized as the same source; "https://example.com/A" and
+    ".../a" are correctly left as distinct."""
+    scheme_sep = url.find("://")
+    if scheme_sep == -1:
+        return url.lower()
+    scheme = url[:scheme_sep].lower()
+    rest = url[scheme_sep + 3 :]
+    authority_end = len(rest)
+    for sep_char in ("/", "?", "#"):
+        pos = rest.find(sep_char)
+        if pos != -1:
+            authority_end = min(authority_end, pos)
+    authority = rest[:authority_end].lower()
+    return f"{scheme}://{authority}{rest[authority_end:]}"
 
 
 def _build_extraction_prompt(
@@ -524,23 +674,71 @@ def _extract_raw_value(raw: typing.Any) -> str:
     GenVM's text-mode exec_prompt, but keeps this helper correct regardless
     of response_format. Raises ValueError if no usable "value" field can be
     found -- callers must convert this into a gl.vm.UserError, since
-    ValueError itself is not a GenLayer user-facing error type."""
+    ValueError itself is not a GenLayer user-facing error type.
+
+    Uses `_iter_balanced_json_objects` rather than a naive first-"{"-to-
+    last-"}" substring match: the evidence embedded earlier in the same
+    prompt is attacker-influenceable, and a model that adds any explanatory
+    prose despite instructions (or echoes a brace from evidence text) can
+    otherwise corrupt a naive substring window -- either by extending it
+    past the real object's end, or by making it fail to parse at all. This
+    tries every syntactically-balanced top-level object in the text, in
+    order, and uses the first one that both parses as JSON and has a
+    "value" key -- correctly skipping over an unrelated balanced brace
+    pair that doesn't."""
     if isinstance(raw, dict):
         parsed = raw
-    else:
-        text = raw if isinstance(raw, str) else str(raw)
-        first = text.find("{")
-        last = text.rfind("}")
-        if first == -1 or last == -1 or last < first:
-            raise ValueError("no JSON object found in model output")
-        snippet = text[first : last + 1]
+        if "value" not in parsed:
+            raise ValueError('model output JSON had no "value" field')
+        return parsed["value"]
+
+    text = raw if isinstance(raw, str) else str(raw)
+    for candidate in _iter_balanced_json_objects(text):
         try:
-            parsed = json.loads(snippet)
+            parsed = json.loads(candidate)
         except (ValueError, TypeError):
-            raise ValueError("model output was not valid JSON")
-    if not isinstance(parsed, dict) or "value" not in parsed:
-        raise ValueError('model output JSON had no "value" field')
-    return parsed["value"]
+            continue
+        if isinstance(parsed, dict) and "value" in parsed:
+            return parsed["value"]
+    raise ValueError('no JSON object with a "value" field found in model output')
+
+
+def _iter_balanced_json_objects(text: str):
+    """Yields each syntactically-balanced top-level `{...}` substring in
+    `text`, in order of appearance. Tracks JSON string-literal state
+    (respecting `\\"` escaping) so a brace occurring inside a quoted string
+    value is never mistaken for a nesting boundary -- this is what makes it
+    safe against a brace appearing inside the model's own quoted answer
+    text, unlike a plain character count would be."""
+    depth = 0
+    start = None
+    in_string = False
+    escape = False
+    for i, ch in enumerate(text):
+        if start is None:
+            if ch == "{":
+                start = i
+                depth = 1
+                in_string = False
+                escape = False
+            continue
+        if in_string:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                yield text[start : i + 1]
+                start = None
 
 
 def _normalize_value(expected_type: str, raw_value: typing.Any) -> str:
@@ -567,10 +765,31 @@ def _normalize_number(raw_value: typing.Any) -> str:
     fixed-point decimal string with no trailing zeros and no exponential
     notation -- e.g. "42.00", "$42", and 42.0 all normalize to "42". Uses
     decimal.Decimal rather than float throughout to avoid binary
-    floating-point representation error changing the normalized text."""
+    floating-point representation error changing the normalized text.
+
+    SECURITY: decimal.Decimal(text) applies no exponent/precision limit at
+    parse time -- Python's decimal module only enforces context limits
+    (Emax=999999 by default) during arithmetic, never at construction --
+    so a string as short as "1e999999" parses instantly into a value whose
+    fixed-point string form would be 1,000,000 characters long, and a
+    slightly larger exponent (still well under MAX_NUMBER_RAW_CHARS) can
+    demand materializing a string of essentially unbounded size. Since this
+    function runs inside leader_fn, it executes independently on the
+    leader AND every validator via strict_eq's spawn_sandbox re-execution
+    -- an unbounded exponent is therefore a real, verified vector to stall
+    or exhaust memory across the entire validator set from one transaction,
+    not just a single node. Both the raw-length cap and the
+    MAX_NUMBER_ADJUSTED_EXPONENT magnitude check below exist specifically
+    to close this, and both must run BEFORE `format(parsed.normalize(), "f")`
+    is ever called -- .adjusted() is checked precisely because it is cheap
+    (O(1) on the stored coefficient/exponent pair) whereas the "f" format
+    is O(magnitude)."""
     if not isinstance(raw_value, (str, int, float)):
         raise ValueError("value is not a number")
-    text = _NUMBER_STRIP_RE.sub("", str(raw_value).strip())
+    text = str(raw_value).strip()
+    if len(text) > MAX_NUMBER_RAW_CHARS:
+        raise ValueError("number representation too long")
+    text = _NUMBER_STRIP_RE.sub("", text)
     if not text:
         raise ValueError("empty number")
     try:
@@ -581,6 +800,8 @@ def _normalize_number(raw_value: typing.Any) -> str:
         raise ValueError("non-finite number")
     if parsed == 0:
         return "0"
+    if abs(parsed.adjusted()) > MAX_NUMBER_ADJUSTED_EXPONENT:
+        raise ValueError("number magnitude out of bounds")
     return format(parsed.normalize(), "f")
 
 
@@ -596,6 +817,8 @@ def _normalize_date(raw_value: typing.Any) -> str:
     if not isinstance(raw_value, str):
         raise ValueError("value is not a date string")
     text = raw_value.strip()
+    if len(text) > MAX_DATE_RAW_CHARS:
+        raise ValueError("date representation too long")
     try:
         parsed = datetime.date.fromisoformat(text)
     except ValueError:
@@ -612,7 +835,17 @@ def _normalize_boolean(raw_value: typing.Any) -> str:
         return "true" if raw_value else "false"
     if not isinstance(raw_value, (str, int)):
         raise ValueError("value is not a boolean")
+    # Length/size-cap BEFORE str()/strip()/lower() -- a JSON string can be
+    # arbitrarily long and a JSON integer literal can be an arbitrarily
+    # large Python int (no size limit), so materializing str(raw_value)
+    # on either without a cheap upfront check first is unbounded work.
+    if isinstance(raw_value, str) and len(raw_value) > MAX_BOOLEAN_RAW_CHARS:
+        raise ValueError("boolean representation too long")
+    if isinstance(raw_value, int) and raw_value.bit_length() > 64:
+        raise ValueError("boolean representation too long")
     text = str(raw_value).strip().lower()
+    if len(text) > MAX_BOOLEAN_RAW_CHARS:
+        raise ValueError("boolean representation too long")
     if text in _TRUE_TOKENS:
         return "true"
     if text in _FALSE_TOKENS:
@@ -622,16 +855,27 @@ def _normalize_boolean(raw_value: typing.Any) -> str:
 
 def _normalize_short_string(raw_value: typing.Any) -> str:
     """Canonicalizes a short free-text answer by trimming leading/trailing
-    whitespace and collapsing internal whitespace runs to single spaces,
-    then capping length. Two independent extractions of the exact same
-    short fact (a ticker symbol, a country code, a single proper noun) are
-    the intended use of this type -- open-ended prose answers are inherently
-    less likely to converge across independent model runs, and that
-    limitation is documented in docs/DESIGN.md rather than papered over
-    with fuzzy matching, which would reintroduce a leader-trust gap."""
+    whitespace and collapsing internal whitespace runs to single spaces.
+    Two independent extractions of the exact same short fact (a ticker
+    symbol, a country code, a single proper noun) are the intended use of
+    this type -- open-ended prose answers are inherently less likely to
+    converge across independent model runs, and that limitation is
+    documented in docs/DESIGN.md rather than papered over with fuzzy
+    matching, which would reintroduce a leader-trust gap.
+
+    Overlong input is REJECTED, never silently truncated: two answers that
+    differ only after MAX_SHORT_STRING_CHARS would otherwise collide into
+    an identical stored value with no signal that truncation occurred,
+    which is exactly the kind of silent-data-loss behavior this contract's
+    design otherwise goes out of its way to avoid (compare the fail-closed
+    posture of every other _normalize_* function)."""
     if not isinstance(raw_value, str):
         raise ValueError("value is not a string")
+    if len(raw_value) > MAX_SHORT_STRING_CHARS:
+        raise ValueError("short_string value too long")
     text = " ".join(raw_value.split())
     if not text:
         raise ValueError("empty short_string")
-    return text[:MAX_SHORT_STRING_CHARS]
+    if len(text) > MAX_SHORT_STRING_CHARS:
+        raise ValueError("short_string value too long")
+    return text
