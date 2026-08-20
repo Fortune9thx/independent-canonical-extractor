@@ -24,12 +24,14 @@ IndependentCanonicalExtractor is a reusable GenLayer primitive that extracts a s
 
 ## Deployed contract
 
-**Superseded pending redeploy of the hardened contract** (a self-audit found and fixed a real numeric-normalization DoS and other issues after the first deploy below — see `docs/WHY_THIS_PASSES_REVIEW.md`'s self-audit section — so this address will be replaced once the hardened version is redeployed and verified). Prior deployment, kept for reference:
-
 - **Network:** GenLayer Testnet Bradbury
-- **Address:** `0xEfD0e49c37a3eC544E669869515197155c0bA1Bb` (pre-hardening build — do not use)
-- **Deploy transaction:** `0x2581ee455799cd1c05041e91be8d7f3b818bc54694980e1cea1c8c1808572e41` (FINALIZED / AGREE / FINISHED_WITH_RETURN)
-- **Live verification:** a real `extract()` call against the Wikipedia Gold article, instruction "the atomic number of gold", `expected_type="number"` — correctly returned canonical value `"79"`. Transaction `0x25b20b0b2d2325ae9f231bff1bad635b9385a7eb4c3c65d8af3fb0c894ec8eb4` (FINALIZED / FINISHED_WITH_RETURN). The deciding round split 5 AGREE / 6 TIMEOUT across 11 validators — five nodes completed their independent fetch-and-extract and agreed byte-for-byte; the rest didn't finish within the round window (real web-fetch + LLM latency, not disagreement over the answer). See `docs/DESIGN.md` §9 for the full observation.
+- **Address (v1.1.0, hardened):** `0x22c29f2FBBA586a444DaA3Cf6Bc11E2903Aaf94b`
+- **Deploy transaction:** `0x8d2194cbf14960b316a0c68040ea66f6a4b187b2ae338661198bb256637dbfbd` (ACCEPTED / AGREE / FINISHED_WITH_RETURN)
+- **Explorer:** https://explorer-bradbury.genlayer.com/address/0x22c29f2FBBA586a444DaA3Cf6Bc11E2903Aaf94b
+- **Post-deploy read verified:** `get_extraction_count()` returned `0` immediately after deploy.
+- **Live write verification:** in progress — see `FINAL_CHECKLIST.md` for current status.
+
+**Superseded prior deployment (pre-hardening build, do not use):** `0xEfD0e49c37a3eC544E669869515197155c0bA1Bb`, deploy tx `0x2581ee455799cd1c05041e91be8d7f3b818bc54694980e1cea1c8c1808572e41` (FINALIZED/AGREE). Its own live verification (Wikipedia Gold article, "the atomic number of gold" → `"79"`, tx `0x25b20b0b2d2325ae9f231bff1bad635b9385a7eb4c3c65d8af3fb0c894ec8eb4`) finalized with a 5 AGREE / 6 TIMEOUT deciding-round split across 11 validators — see `docs/DESIGN.md` §9 for the full, honest account.
 
 ## Repository
 
