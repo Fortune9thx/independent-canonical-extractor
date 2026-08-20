@@ -25,13 +25,15 @@ IndependentCanonicalExtractor is a reusable GenLayer primitive that extracts a s
 ## Deployed contract
 
 - **Network:** GenLayer Testnet Bradbury
-- **Address (v1.1.0, hardened):** `0x22c29f2FBBA586a444DaA3Cf6Bc11E2903Aaf94b`
-- **Deploy transaction:** `0x8d2194cbf14960b316a0c68040ea66f6a4b187b2ae338661198bb256637dbfbd` (ACCEPTED / AGREE / FINISHED_WITH_RETURN)
-- **Explorer:** https://explorer-bradbury.genlayer.com/address/0x22c29f2FBBA586a444DaA3Cf6Bc11E2903Aaf94b
-- **Post-deploy read verified:** `get_extraction_count()` returned `0` immediately after deploy.
+- **Address (v1.1.0, final):** `0xa521FF6962c79c24e23003614C12b83652847350`
+- **Deploy transaction:** `0xe7dc15bade14d4482e368ba486ebba1e0e960e87b8cd17da54a3666e3a7a421f` (ACCEPTED / AGREE / FINISHED_WITH_RETURN)
+- **Explorer:** https://explorer-bradbury.genlayer.com/address/0xa521FF6962c79c24e23003614C12b83652847350
+- **Post-deploy read verified:** `get_extraction_count()` returned `0`, `list_extraction_ids()` returned `[]`, both immediately after deploy.
 - **Live write verification:** in progress — see `FINAL_CHECKLIST.md` for current status.
 
-**Superseded prior deployment (pre-hardening build, do not use):** `0xEfD0e49c37a3eC544E669869515197155c0bA1Bb`, deploy tx `0x2581ee455799cd1c05041e91be8d7f3b818bc54694980e1cea1c8c1808572e41` (FINALIZED/AGREE). Its own live verification (Wikipedia Gold article, "the atomic number of gold" → `"79"`, tx `0x25b20b0b2d2325ae9f231bff1bad635b9385a7eb4c3c65d8af3fb0c894ec8eb4`) finalized with a 5 AGREE / 6 TIMEOUT deciding-round split across 11 validators — see `docs/DESIGN.md` §9 for the full, honest account.
+**Superseded prior deployments (do not use):**
+- `0x22c29f2FBBA586a444DaA3Cf6Bc11E2903Aaf94b` (hardened, pre-`list_extraction_ids`), deploy tx `0x8d2194cbf14960b316a0c68040ea66f6a4b187b2ae338661198bb256637dbfbd` (ACCEPTED/AGREE). Live end-to-end write independently confirmed correct via trace (`result_code: 0`, canonical value `"79"`) even though consensus-status finalization was slow.
+- `0xEfD0e49c37a3eC544E669869515197155c0bA1Bb` (pre-hardening), deploy tx `0x2581ee455799cd1c05041e91be8d7f3b818bc54694980e1cea1c8c1808572e41` (FINALIZED/AGREE). Its own live verification finalized with a 5 AGREE / 6 TIMEOUT deciding-round split across 11 validators — see `docs/DESIGN.md` §9 for the full, honest account.
 
 ## Repository
 
