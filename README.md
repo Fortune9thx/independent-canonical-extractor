@@ -79,6 +79,7 @@ Serialized with `json.dumps(..., sort_keys=True)` before it crosses the Equivale
 | `get_canonical(extraction_id: str) -> str` | view | Just the bare `{value, type, sources_used}` object, `sort_keys=True`, byte-identical to what every validator actually compared under `strict_eq` — no wrapper |
 | `get_latest_for_instruction(instruction: str) -> str` | view | The `extraction_id` of the most recent extraction for an exact instruction string |
 | `get_extraction_count() -> u256` | view | Total number of extractions ever recorded |
+| `list_extraction_ids() -> DynArray[str]` | view | Every `extraction_id` ever created, oldest first — lets a caller enumerate all extractions without already knowing an instruction string |
 
 ## Integration example
 
@@ -131,7 +132,7 @@ genvm-lint check contracts/IndependentCanonicalExtractor.py
 gltest tests/direct/test_independent_canonical_extractor.py -v
 ```
 
-43 direct-mode tests covering every `expected_type` happy path, deterministic-normalization convergence (different raw model phrasing producing the identical canonical value), the full input-validation surface, the "no state write unless every evidence URL was fetched and the answer normalized cleanly" invariant, and a dedicated hardening suite: the verified Decimal-exponent DoS attack rejected both as a unit test and end-to-end through `extract()`, the balanced-brace JSON scanner against adversarial model output, `get_canonical`'s literal-schema fidelity, and case-insensitive URL deduplication without conflating case-sensitive paths. `genvm-lint check` passes with zero warnings. See [docs/WHY_THIS_PASSES_REVIEW.md](docs/WHY_THIS_PASSES_REVIEW.md#self-audit-findings-fixed-before-submission) for what a hostile self-review found and how each finding was closed.
+44 direct-mode tests covering every `expected_type` happy path, deterministic-normalization convergence (different raw model phrasing producing the identical canonical value), the full input-validation surface, the "no state write unless every evidence URL was fetched and the answer normalized cleanly" invariant, and a dedicated hardening suite: the verified Decimal-exponent DoS attack rejected both as a unit test and end-to-end through `extract()`, the balanced-brace JSON scanner against adversarial model output, `get_canonical`'s literal-schema fidelity, and case-insensitive URL deduplication without conflating case-sensitive paths. `genvm-lint check` passes with zero warnings. See [docs/WHY_THIS_PASSES_REVIEW.md](docs/WHY_THIS_PASSES_REVIEW.md#self-audit-findings-fixed-before-submission) for what a hostile self-review found and how each finding was closed.
 
 ## License
 

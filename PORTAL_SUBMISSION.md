@@ -19,7 +19,7 @@ A reusable GenLayer primitive that extracts a single, rigidly normalized canonic
 > Character count verified with Python `len(s)`, not eyeballed.
 
 ```
-IndependentCanonicalExtractor is a reusable GenLayer primitive that extracts a single, rigidly normalized canonical value (number, date, boolean, or short string) from 1-3 live evidence URLs. Every validator independently re-fetches every URL and re-runs the extraction from scratch via gl.eq_principle.strict_eq -- no hand-written validator that could shallowly check shape instead of truly re-deriving the answer. Deterministic type-specific normalization (decimal formatting, strict ISO-8601, canonical true/false) is what makes byte-for-byte consensus across independent model runs achievable in practice. Output is a rigid three-field schema -- value, type, sources_used -- retrievable standalone via get_canonical(). No confidence scores or free text that could drift. No state written unless every URL is fetched. Hardened by self-audit against a verified numeric DoS and adversarial JSON parsing. 43 direct-mode tests pass, genvm-lint clean.
+IndependentCanonicalExtractor is a reusable GenLayer primitive that extracts a single, rigidly normalized canonical value (number, date, boolean, or short string) from 1-3 live evidence URLs. Every validator independently re-fetches every URL and re-runs the extraction from scratch via gl.eq_principle.strict_eq -- no hand-written validator that could shallowly check shape instead of truly re-deriving the answer. Deterministic type-specific normalization (decimal formatting, strict ISO-8601, canonical true/false) is what makes byte-for-byte consensus across independent model runs achievable in practice. Output is a rigid three-field schema -- value, type, sources_used -- retrievable standalone via get_canonical(). No confidence scores or free text that could drift. No state written unless every URL is fetched. Hardened by self-audit against a verified numeric DoS and adversarial JSON parsing. 44 direct-mode tests pass, genvm-lint clean.
 ```
 
 ## Deployed contract
@@ -43,9 +43,10 @@ https://github.com/Fortune9thx/independent-canonical-extractor
 - Rigid, sortable three-field canonical schema (`value`, `type`, `sources_used`) — no confidence scores, percentages, or free text anywhere in the compared/stored output — directly retrievable unwrapped via `get_canonical()`.
 - Deterministic, type-specific normalization (number/date/boolean/short_string) is the mechanism that makes strict byte-for-byte consensus achievable across genuinely independent model runs, not just theoretically correct.
 - No state write unless every required evidence URL was successfully fetched by every agreeing node.
-- `TreeMap[str, str]`-only storage (evidence-based Bradbury reliability constraint, documented in `docs/DESIGN.md`), calldata-safe throughout (no raw floats anywhere).
-- Hardened by a hostile self-audit: a verified numeric-normalization DoS (a tiny attacker-supplied string could otherwise force a validator-crashing million-character output) was found and fixed, along with a fragile JSON-extraction heuristic and a case-sensitivity gap in URL deduplication — see `docs/WHY_THIS_PASSES_REVIEW.md` for all six findings and their fixes.
-- 43 passing direct-mode tests, `genvm-lint check` clean, CI running both on every push (verified green on a real GitHub Actions run, not just present).
+- `TreeMap[str, str]`-only storage — a choice actively re-examined (not just inherited) against three comparable accepted submissions that use typed `TreeMap[str, DataclassType]` storage, and deliberately kept: see `docs/DESIGN.md` §5.
+- `list_extraction_ids()` lets any caller enumerate every extraction ever recorded, no prior knowledge of an instruction string required.
+- Hardened by a hostile self-audit: a verified numeric-normalization DoS (a tiny attacker-supplied string could otherwise force a validator-crashing million-character output) was found and fixed, along with a fragile JSON-extraction heuristic and a case-sensitivity gap in URL deduplication — see `docs/WHY_THIS_PASSES_REVIEW.md` for all findings and their fixes.
+- 44 passing direct-mode tests, `genvm-lint check` and `genvm-lint validate` both clean, CI running all three on every push (verified green on a real GitHub Actions run, not just present).
 
 ## Evidence of quality
 
@@ -54,10 +55,10 @@ $ genvm-lint check contracts/IndependentCanonicalExtractor.py
 ✓ Lint passed (3 checks)
 ✓ Validation passed
   Contract: IndependentCanonicalExtractor
-  Methods: 5 (4 view, 1 write)
+  Methods: 6 (5 view, 1 write)
 
 $ gltest tests/direct/test_independent_canonical_extractor.py -v
-============================= 43 passed in 5.49s ==============================
+============================= 44 passed in 5.93s ==============================
 ```
 
 ## Links

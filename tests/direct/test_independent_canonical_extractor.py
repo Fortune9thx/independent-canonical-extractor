@@ -186,6 +186,23 @@ def test_extraction_counter_and_id_sequence(direct_deploy, direct_vm):
     assert contract.get_extraction_count() == 2
 
 
+def test_list_extraction_ids(direct_deploy, direct_vm):
+    contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
+    url = "https://example.com/a"
+    direct_vm.mock_web(url, {"status": 200, "body": "Answer is 1."})
+    direct_vm.mock_llm(r".", '{"value": "1"}')
+
+    assert list(contract.list_extraction_ids()) == []
+
+    first_id = contract.extract(
+        evidence_urls=[url], extraction_instruction="first fact", expected_type="number"
+    )
+    second_id = contract.extract(
+        evidence_urls=[url], extraction_instruction="second fact", expected_type="number"
+    )
+    assert list(contract.list_extraction_ids()) == [first_id, second_id]
+
+
 def test_get_latest_for_instruction(direct_deploy, direct_vm):
     contract = direct_deploy(CONTRACT_PATH, sdk_version="v0.2.16")
     url = "https://example.com/a"
@@ -345,6 +362,7 @@ def test_no_state_written_when_fetch_unmocked(direct_deploy, direct_vm):
             expected_type="number",
         )
     assert contract.get_extraction_count() == 0
+    assert list(contract.list_extraction_ids()) == []
 
 
 def test_no_state_written_on_empty_fetch(direct_deploy, direct_vm):

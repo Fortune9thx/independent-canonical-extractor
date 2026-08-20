@@ -178,18 +178,22 @@ method's fully deterministic tail.
 
 ## Storage
 
-Bradbury-verified constraint: the only `TreeMap` value type with reliable
-post-deploy readability on the current GenVM build backing this
-dependency pin is `str`. Both `extractions` and `instruction_to_latest`
-below are `TreeMap[str, str]`, with every stored record JSON-encoded
-(`json.dumps(..., sort_keys=True)`) before being written and JSON-decoded
-by callers on read. `extraction_counter` is a genuinely scalar counter and
-uses `u256` directly -- calldata-safe, unlike Python `float`, which
-GenVM's calldata encoder has no case for at all. This contract never
-returns or stores a raw `float`: every numeric value that could vary in
-formatting (the extracted "number"-type `value` itself) is always carried
-as a normalized decimal *string*, both across the `strict_eq` boundary and
-in permanent storage.
+`extractions` and `instruction_to_latest` are `TreeMap[str, str]`, with
+every stored record JSON-encoded (`json.dumps(..., sort_keys=True)`)
+before being written and JSON-decoded by callers on read -- a
+deliberately re-examined, not merely inherited, choice: see docs/DESIGN.md
+section 5 for why a typed `TreeMap[str, DataclassType]` record was
+investigated and consciously declined in favor of this proven pattern.
+`extraction_counter` is a genuinely scalar counter and uses `u256`
+directly -- calldata-safe, unlike Python `float`, which GenVM's calldata
+encoder has no case for at all. `extraction_ids` is a `DynArray[str]`
+recording every id ever created, for `list_extraction_ids()`; it is left
+as a bare annotation with no explicit `__init__` assignment, since
+`DynArray()`'s own constructor exists specifically to forbid direct
+instantiation. This contract never returns or stores a raw `float`: every
+numeric value that could vary in formatting (the extracted "number"-type
+`value` itself) is always carried as a normalized decimal *string*, both
+across the `strict_eq` boundary and in permanent storage.
 
 ## Security hardening (post-audit)
 
@@ -396,17 +400,29 @@ class IndependentCanonicalExtractor(gl.Contract):
     extractions: TreeMap[str, str]
     instruction_to_latest: TreeMap[str, str]
     extraction_counter: u256
+    extraction_ids: DynArray[str]
 
     def __init__(self):
-        # Explicit initialization, matching this contract's storage
-        # invariant that both TreeMaps and the counter always exist from
-        # the very first block onward. genlayer.py.storage.tree_map.TreeMap
-        # has no custom __init__ of its own (confirmed by reading the
-        # installed SDK source) -- calling TreeMap() here constructs a
-        # fresh, empty, storage-integrated map through the same
-        # @allow_storage default-initialization machinery that a bare
-        # annotation would use lazily, so this assignment is a no-op
-        # relative to that default, made explicit rather than implicit.
+        # Explicit initialization for the TreeMaps and the counter, matching
+        # this contract's storage invariant that they always exist from the
+        # very first block onward. genlayer.py.storage.tree_map.TreeMap has
+        # no custom __init__ of its own (confirmed by reading the installed
+        # SDK source) -- calling TreeMap() here constructs a fresh, empty,
+        # storage-integrated map through the same @allow_storage default-
+        # initialization machinery a bare annotation would use lazily, so
+        # this assignment is a no-op relative to that default, made explicit
+        # rather than implicit.
+        #
+        # extraction_ids (DynArray[str]) is deliberately NOT assigned here --
+        # unlike TreeMap, genlayer.py.storage.vec.DynArray's own __init__
+        # exists specifically to forbid direct construction (`raise
+        # TypeError("this class can't be instantiated by user")`, confirmed
+        # by the installed SDK source AND by this contract's own test suite,
+        # which caught `DynArray()` failing here before this comment was
+        # written). DynArray fields must be left to @allow_storage's lazy
+        # bare-annotation default -- the same pattern the official
+        # `football_bets.py` boilerplate and every reviewed reference
+        # contract in this codebase's history use for DynArray fields.
         self.extractions = TreeMap()
         self.instruction_to_latest = TreeMap()
         self.extraction_counter = u256(0)
@@ -518,6 +534,7 @@ class IndependentCanonicalExtractor(gl.Contract):
         }
         self.extractions[extraction_id] = json.dumps(stored_record, sort_keys=True)
         self.instruction_to_latest[instruction] = extraction_id
+        self.extraction_ids.append(extraction_id)
 
         return extraction_id
 
@@ -571,6 +588,17 @@ class IndependentCanonicalExtractor(gl.Contract):
     @gl.public.view
     def get_extraction_count(self) -> u256:
         return self.extraction_counter
+
+    @gl.public.view
+    def list_extraction_ids(self) -> DynArray[str]:
+        """Returns every extraction_id ever recorded, oldest first. Exists
+        so a caller can discover and enumerate all extractions without
+        already knowing an instruction string or having to assume the
+        internal `extraction-{n}` id format -- the id scheme is an
+        implementation detail, not a public contract, and should not be
+        relied on for enumeration even though it happens to be
+        predictable today."""
+        return self.extraction_ids
 
     # -----------------------------------------------------------------
     # Internal helpers (deterministic -- safe outside nondet blocks)

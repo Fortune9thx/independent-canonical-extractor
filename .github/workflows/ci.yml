@@ -24,5 +24,8 @@ jobs:
       - name: genvm-lint check (must be zero warnings)
         run: genvm-lint check contracts/IndependentCanonicalExtractor.py
 
+      - name: genvm-lint validate (SDK-based semantic validation)
+        run: genvm-lint validate contracts/IndependentCanonicalExtractor.py
+
       - name: Direct-mode test suite
         run: gltest tests/direct/test_independent_canonical_extractor.py -v
